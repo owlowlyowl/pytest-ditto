@@ -42,7 +42,9 @@ def _csv_dumps(data: pa.Table) -> bytes:
 
 
 def _csv_loads(raw: bytes) -> pa.Table:
-    return pa_csv.read_csv(pa.BufferReader(raw))
+    # Arrow writes a single-column null row as an empty line.
+    options = pa_csv.ParseOptions(ignore_empty_lines=False)
+    return pa_csv.read_csv(pa.BufferReader(raw), parse_options=options)
 
 
 csv: Recorder[pa.Table] = Recorder(dumps=_csv_dumps, loads=_csv_loads)
