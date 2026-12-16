@@ -65,3 +65,46 @@ def test_ndjson_keeps_a_number_like_string() -> None:
     actual = _round_trip("polars.ndjson", frame)
 
     assert actual.equals(frame)
+
+
+@pytest.mark.parametrize(
+    "name", ["polars.parquet", "polars.ipc", "polars.csv", "polars.ndjson"]
+)
+def test_float_precision_null_positions_and_empty_strings(name: str) -> None:
+    frame = pl.DataFrame({
+        "rate": [None, 1.23e-12, 1.0000000000123, None, 0.0],
+        "label": [None, "", "a", None, "b"],
+    })
+
+    actual = _round_trip(name, frame)
+
+    assert actual.equals(frame)
+    assert actual.schema == frame.schema
+
+
+@pytest.mark.parametrize("name", ["polars.parquet", "polars.ipc", "polars.csv"])
+def test_empty_frame_schema(name: str) -> None:
+    frame = pl.DataFrame(schema={"rate": pl.Float64, "count": pl.Int64})
+    expected = frame
+    if name == "polars.csv":
+        expected = pl.DataFrame(schema={"rate": pl.String, "count": pl.String})
+
+    actual = _round_trip(name, frame)
+
+    assert actual.equals(expected)
+    assert actual.schema == expected.schema
+
+
+def test_ndjson_cannot_infer_a_schema_without_records() -> None:
+    frame = pl.DataFrame(schema={"rate": pl.Float64, "count": pl.Int64})
+    recorder = recorders.get("polars.ndjson")
+    raw = recorder.dumps(frame)
+
+    with pytest.raises(pl.exceptions.ComputeError):
+        recorder.loads(raw)
+
+
+def test_csv_keeps_null_rows_in_a_single_column_frame() -> None:
+    frame = pl.DataFrame({"count": [None, 1, None, None, 3, None]})
+
+    assert _round_trip("polars.csv", frame).equals(frame)
