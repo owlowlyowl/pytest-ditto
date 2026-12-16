@@ -82,9 +82,10 @@ schema metadata is dropped. Among the changes:
 - A null string comes back as an empty string.
 - A duration comes back as a plain integer, and a timestamp in nanoseconds.
 - List and struct columns can't be written.
-- In a single-column table, a row whose value is null is written as an empty
-  line, which isn't read back, so the table loses that row
-  ([#247](https://github.com/owlowlyowl/pytest-ditto/issues/247)).
+
+In a single-column table, PyArrow writes a null row as a blank line. The CSV
+recorder keeps these rows on load, so leave blank lines in place when editing
+a snapshot.
 
 Use CSV only for simple tables of ints, floats and non-empty strings that you
 want to read as text.

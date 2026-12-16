@@ -116,15 +116,17 @@ def test_csv_cannot_write_a_list_column() -> None:
         recorders.get("pyarrow.csv").dumps(table)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CSV writes the null row as a blank line, which isn't read back (#247)",
+@pytest.mark.parametrize(
+    "values",
+    [[1, None, 3], [None, 1, None, None, 3, None], [None, None]],
+    ids=["middle", "edges-and-consecutive", "all-null"],
 )
-def test_csv_keeps_a_null_row_in_a_single_column_table() -> None:
-    """CSV loads back every row of a single-column table that has a null."""
-    table = pa.table({"a": [1, None, 3]})
+def test_csv_keeps_null_rows_in_a_single_column_table(
+    values: list[int | None],
+) -> None:
+    """CSV preserves each null row in its original position."""
+    table = pa.table({"a": values})
 
-    actual = _round_trip("pyarrow.csv", table).num_rows
+    actual = _round_trip("pyarrow.csv", table)
 
-    expected = 3
-    assert actual == expected
+    assert actual.equals(table)
