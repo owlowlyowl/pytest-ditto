@@ -14,6 +14,27 @@ def _round_trip(name: str, table: pa.Table) -> pa.Table:
     return recorder.loads(recorder.dumps(table))
 
 
+FORMATS = ["pyarrow.parquet", "pyarrow.feather", "pyarrow.csv"]
+
+
+@pytest.mark.parametrize("name", FORMATS)
+def test_float_precision_and_null_positions(name: str) -> None:
+    table = pa.table({
+        "rate": [None, 1.23e-12, 1.0000000000123, None, 0.0],
+        "count": [1, 2, 3, 4, 5],
+    })
+
+    assert _round_trip(name, table).equals(table)
+
+
+@pytest.mark.parametrize("name", FORMATS)
+def test_empty_table_schema(name: str) -> None:
+    table = pa.schema([("rate", pa.float64()), ("count", pa.int64())]).empty_table()
+    expected = pa.table({"rate": [], "count": []}) if name == "pyarrow.csv" else table
+
+    assert _round_trip(name, table).equals(expected)
+
+
 TIME32_S = pa.array([datetime.time(1, 2, 3)], pa.time32("s"))
 TIMESTAMP_S = pa.array([1], pa.timestamp("s"))
 DATE64 = pa.array([datetime.date(2024, 1, 1)], pa.date64())
@@ -98,14 +119,14 @@ def test_csv_reads_a_number_like_string_back_as_a_number() -> None:
     assert actual == expected
 
 
-def test_csv_reads_a_null_string_back_as_an_empty_string() -> None:
-    """CSV loads a null in a string column back as an empty string."""
-    table = pa.table({"n": [1, 2], "s": ["x", None]})
+@pytest.mark.parametrize("name", FORMATS)
+def test_null_and_empty_string(name: str) -> None:
+    table = pa.table({"count": [1, 2, 3, 4, 5], "label": [None, "", "a", None, "b"]})
+    expected = table
+    if name == "pyarrow.csv":
+        expected = pa.table({"count": [1, 2, 3, 4, 5], "label": ["", "", "a", "", "b"]})
 
-    actual = _round_trip("pyarrow.csv", table).column("s").to_pylist()
-
-    expected = ["x", ""]
-    assert actual == expected
+    assert _round_trip(name, table).equals(expected)
 
 
 def test_csv_cannot_write_a_list_column() -> None:
