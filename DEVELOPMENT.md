@@ -232,17 +232,26 @@ mark load, that `import ditto` doesn't import the plugin, and `ditto doctor`.
 
 ## Releasing
 
-Publishing a GitHub release runs `.github/workflows/release.yml`. One tag
-releases core and every plugin at the same version:
+Publishing a GitHub release starts `.github/workflows/release.yml`. One tag
+releases core and every plugin at the same version.
 
-1. **Artifacts**: build and verify every package, requiring the tag's version.
-2. **Test**: the core suite and each plugin's suite.
-3. **Publish** exactly the verified files, core first, then the plugins, with
-   `skip-existing`, so a partly published release can be re-run.
+Two jobs run in parallel before publishing.
 
-The *Pre-release Testing* workflow (run manually) does steps 1 and 2 without
-publishing, and CI's *Release artifacts* job does step 1 on every PR. All three
-share `.github/workflows/release-artifacts.yml`.
+- `release-artifacts.yml` builds and verifies every wheel and source distribution
+  against the tag's version.
+- `release-checks.yml` runs the main branch checks and builds the documentation.
+  It adds the core and plugin suites on Python 3.13 and 3.14, the pandas
+  dependency floor on 3.12, and portability tests on Windows and macOS for
+  all three Python versions. The standalone integration suite exercises local,
+  DuckDB, Redis and PostgreSQL backends.
+
+Both jobs must pass before publishing to PyPI. The publish job uploads the
+verified files, core first, then plugins. It uses `skip-existing` so a partial
+publish can be retried.
+
+To rehearse a release, run **Pre-release Testing** manually on the desired
+branch or tag. It uses the same workflows without requiring a specific
+package version or publishing anything.
 
 ## Examples
 
@@ -286,11 +295,20 @@ pixi run -e examples examples-redis-reset      # remove container + volume
 
 ## CI
 
-GitHub Actions runs tests on Python 3.12, 3.13, and 3.14 on every push to
-`main` and on pull requests. See `.github/workflows/ci.yml`.
+Pull requests to `main` run seven jobs in `.github/workflows/ci.yml`.
 
-Documentation is built and deployed to GitHub Pages on push to `main`.
-See `.github/workflows/docs.yml`.
+- **Quality** runs Ruff, basedpyright and zizmor in one Pixi environment.
+- **Core** verifies committed snapshots before running the Python 3.12 suite.
+- **Plugins** runs four independent Python 3.12 jobs. Each runs its full
+  plugin suite in read-only mode against the plugin's `ditto.lock`.
+- **CI** requires every job above to succeed.
+
+Failed PR jobs retain test reports for seven days. Separate workflows provide
+the required **Kind label** and **Build documentation** checks.
+
+Pushes to `main` run the same checks with branch coverage enabled for the core
+suite (80% minimum). The documentation workflow deploys to GitHub Pages.
+The full compatibility matrix runs during [release checks](#releasing).
 
 ## Project Layout
 

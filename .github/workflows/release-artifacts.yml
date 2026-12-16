@@ -2,8 +2,7 @@ name: Release artifacts
 
 # Builds and verifies the sdist and wheel of core and every plugin, and uploads
 # them as the `dist` artifact: one directory per package, dist/<distribution>/.
-# Called by CI, the pre-release test and the release, so all three build the same
-# way.
+# The manual rehearsal and release use the same build.
 
 on:
   workflow_call:

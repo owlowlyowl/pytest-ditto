@@ -7,19 +7,21 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
 
-# A new push to a PR cancels its previous run. Pushes to main are grouped by commit,
+permissions:
+  contents: read
+
+# A new push to a PR cancels its previous run. Pushes to main are grouped by run,
 # so every commit on main is tested.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: Lint
+  quality:
+    name: Quality
     runs-on: ubuntu-26.04
-    permissions:
-      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,25 +40,8 @@ jobs:
       - name: Run ruff
         run: pixi run -e lint ruff-lint
 
-  workflow-lint:
-    name: Workflow lint
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          pixi-version: v0.81.0
-          cache: true
-          environments: lint
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Run basedpyright
+        run: pixi run -e lint typecheck
 
       # The token enables zizmor's online audits, e.g. that each pinned SHA belongs to
       # the action's repository and that no pinned version has a known advisory.
@@ -65,11 +50,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pixi run -e lint workflow-lint
 
-  typecheck:
-    name: Typecheck
+  core:
+    name: Core (Python 3.12)
     runs-on: ubuntu-26.04
-    permissions:
-      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,66 +65,36 @@ jobs:
         with:
           pixi-version: v0.81.0
           cache: true
-          environments: lint
+          environments: py312
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      - name: Run basedpyright
-        run: pixi run -e lint typecheck
+      # Verify before pytest can recreate a missing snapshot.
+      - name: Verify committed snapshots against ditto.lock
+        run: pixi run -e py312 verify
 
-  test:
-    name: Test (Python 3.${{ matrix.python-version }})
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["12", "13", "14"]
+      - name: Run core tests
+        if: github.event_name == 'pull_request'
+        run: pixi run -e py312 test
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          pixi-version: v0.81.0
-          cache: true
-          environments: py3${{ matrix.python-version }}
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      - name: Run tests (Python 3.${{ matrix.python-version }})
-        run: pixi run -e py3${{ matrix.python-version }} test
+      - name: Run core tests with branch coverage
+        if: github.event_name != 'pull_request'
+        run: pixi run -e py312 test-cov
 
       - name: Upload test results
-        if: always()
+        if: failure() || (always() && github.event_name != 'pull_request')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-results-py3${{ matrix.python-version }}
+          name: test-results-py312
           path: .pytest/test-results.xml
-          retention-days: 30
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
 
-  test-plugin:
-    name: Plugin ${{ matrix.plugin }}${{ matrix.floor }} (Python 3.${{ matrix.python-version }})
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
+  plugins:
+    name: Plugin ${{ matrix.plugin }} (Python 3.12)
     strategy:
       fail-fast: false
       matrix:
         plugin: [pandas, pickle, polars, pyarrow]
-        python-version: ["12", "13", "14"]
-        floor: [""]
-        # pytest-ditto-pandas declares pandas>=2.2 and pyarrow>=16.1.0; this runs
-        # its suite at those floors.
-        include:
-          - plugin: pandas
-            python-version: "12"
-            floor: "-floor"
-
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -154,177 +107,24 @@ jobs:
         with:
           pixi-version: v0.81.0
           cache: true
-          environments: ${{ matrix.plugin }}${{ matrix.floor }}-py3${{ matrix.python-version }}
+          environments: ${{ matrix.plugin }}-py312
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      # Read-only (`pytest --ditto-verify`): runs the whole plugin suite against this
-      # commit's core and fails on any drift from the plugin's ditto.lock. An
-      # ordinary run would recreate a missing committed snapshot and hide it.
-      - name: Run plugin tests read-only against its ditto.lock
-        run: pixi run -e ${{ matrix.plugin }}${{ matrix.floor }}-py3${{ matrix.python-version }} verify-${{ matrix.plugin }}
+      - name: Verify plugin snapshots and tests
+        run: pixi run -e ${{ matrix.plugin }}-py312 verify-${{ matrix.plugin }}
 
       - name: Upload test results
-        if: always()
+        if: failure() || (always() && github.event_name != 'pull_request')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-results-${{ matrix.plugin }}${{ matrix.floor }}-py3${{ matrix.python-version }}
+          name: test-results-${{ matrix.plugin }}-py312
           path: plugins/${{ matrix.plugin }}/.pytest/test-results.xml
-          retention-days: 30
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
 
-  portable-json:
-    name: Cross-platform (${{ matrix.os }}, Python 3.${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-26.04, macos-latest, windows-latest]
-        python-version: ["12", "13", "14"]
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          pixi-version: v0.81.0
-          cache: true
-          environments: py3${{ matrix.python-version }}
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      # The fixture, lock and drift modules check that snapshot keys don't
-      # depend on the platform's path separator.
-      - name: Run recorder, plugin discovery, fixture, lock and drift tests
-        run: >-
-          pixi run -e py3${{ matrix.python-version }} pytest
-          tests/ci/test_recorders.py
-          tests/ci/test_recorder_properties.py
-          tests/ci/test_recorder_files.py
-          tests/ci/test_plugins.py
-          tests/ci/test_fixture.py
-          tests/ci/test_lockfile.py
-          tests/ci/test_lockfile_session.py
-          tests/ci/test_verify_session.py
-          tests/ci/test_prune_session.py
-
-  lock-file:
-    name: Lock-file drift
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          pixi-version: v0.81.0
-          cache: true
-          environments: py312
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      - name: Verify committed snapshots match ditto.lock
-        run: pixi run -e py312 verify
-
-  coverage:
-    name: Coverage
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          pixi-version: v0.81.0
-          cache: true
-          environments: py312
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      - name: Run branch coverage
-        run: pixi run -e py312 test-cov
-
-  artifacts:
-    name: Release artifacts
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-artifacts.yml
-
-  # Advisory on PRs; the release workflows require this suite before publishing.
-  integration:
-    name: Integration
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          pixi-version: v0.81.0
-          cache: true
-          environments: integration
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      # Runs the real `ditto` CLI against local, DuckDB, Redis and Postgres
-      # projects; Redis and Postgres run in Docker. Not in the CI job's `needs`:
-      # it pulls Docker images, so a registry outage shouldn't block a PR. The
-      # release workflows run it as a required step.
-      - name: Run standalone integration suite
-        env:
-          DITTO_INTEGRATION_ARTIFACTS_DIR: .pytest/integration-artifacts
-        run: pixi run -e integration test-integration
-
-      - name: Upload integration test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-integration
-          path: .pytest/test-results.xml
-          retention-days: 30
-
-      - name: Upload integration artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: integration-artifacts
-          path: .pytest/integration-artifacts
-          retention-days: 30
-
-  # The one CI check to require on main. Integration is deliberately excluded;
-  # tests/ci/test_workflows.py checks the required jobs and release gates.
   ci:
     name: CI
     if: always()
-    needs:
-      - lint
-      - workflow-lint
-      - typecheck
-      - test
-      - test-plugin
-      - portable-json
-      - lock-file
-      - coverage
-      - artifacts
+    needs: [quality, core, plugins]
     runs-on: ubuntu-26.04
     permissions: {}
     steps:
