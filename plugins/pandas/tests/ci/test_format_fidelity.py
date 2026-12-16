@@ -8,59 +8,105 @@ import pytest
 from ditto import recorders
 
 
-FORMATS = ["pandas.parquet", "pandas.json", "pandas.csv"]
-
-
 def _round_trip(name: str, frame: pd.DataFrame) -> pd.DataFrame:
     recorder = recorders.get(name)
     return recorder.loads(recorder.dumps(frame))
 
 
+FORMATS = ("pandas.parquet", "pandas.json", "pandas.csv")
+
+
+@pytest.mark.parametrize("name", ("pandas.parquet", "pandas.csv"))
+def test_preserves_precision_when_round_tripping_floats(name: str) -> None:
+    """A lossless round trip must preserve even the last bit of each rate."""
+    expected = pd.DataFrame({"rate": [1.23e-12, 1.0000000000123, 0.0]})
+
+    actual = _round_trip(name, expected)
+
+    pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+
+
+def test_json_rounds_when_rates_exceed_ten_decimal_places() -> None:
+    """Table JSON rounds rates to ten decimal places (#195)."""
+    frame = pd.DataFrame({"rate": [1.23e-12, 1.0000000000123, 0.0]})
+
+    actual = _round_trip("pandas.json", frame)
+
+    expected = pd.DataFrame({"rate": [0.0, 1.0, 0.0]})
+    pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+
+
 @pytest.mark.parametrize("name", FORMATS)
-def test_float_precision_and_null_positions(name: str) -> None:
-    frame = pd.DataFrame({"rate": [None, 1.23e-12, 1.0000000000123, None, 0.0]})
-    expected = frame
-    if name == "pandas.json":
-        # Table JSON rounds to ten decimal places (#195).
-        expected = pd.DataFrame({"rate": [None, 0.0, 1.0, None, 0.0]})
+def test_keeps_null_positions_when_rates_are_missing(name: str) -> None:
+    """Missing rates stay in their original rows, distinct from zero."""
+    expected = pd.DataFrame({"rate": [None, 1.5, 2.5, None, 0.0]})
 
-    pd.testing.assert_frame_equal(_round_trip(name, frame), expected, check_exact=True)
+    actual = _round_trip(name, expected)
+
+    pd.testing.assert_frame_equal(actual, expected)
 
 
-@pytest.mark.parametrize("name", FORMATS)
-def test_null_and_empty_string(name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "missing"), (("pandas.parquet", None), ("pandas.json", np.nan))
+)
+def test_distinguishes_empty_strings_when_labels_are_missing(
+    name: str, missing: float | None
+) -> None:
+    """An empty label stays distinct from a missing label."""
     frame = pd.DataFrame({"label": [None, "", "a", None, "b"]})
-    missing = None if name == "pandas.parquet" else np.nan
-    empty = np.nan if name == "pandas.csv" else ""
-    expected = pd.DataFrame({"label": [missing, empty, "a", missing, "b"]})
 
-    pd.testing.assert_frame_equal(_round_trip(name, frame), expected)
+    actual = _round_trip(name, frame)
+
+    expected = pd.DataFrame({"label": [missing, "", "a", missing, "b"]})
+    pd.testing.assert_frame_equal(actual, expected)
 
 
-@pytest.mark.parametrize("name", FORMATS)
-def test_empty_frame_schema(name: str) -> None:
+def test_csv_reads_empty_strings_as_missing_when_loading_text() -> None:
+    """CSV loads both empty and missing labels as missing values."""
+    frame = pd.DataFrame({"label": [None, "", "a", None, "b"]})
+
+    actual = _round_trip("pandas.csv", frame)
+
+    expected = pd.DataFrame({"label": [np.nan, np.nan, "a", np.nan, "b"]})
+    pd.testing.assert_frame_equal(actual, expected)
+
+
+@pytest.mark.parametrize("name", ("pandas.parquet", "pandas.json"))
+def test_preserves_column_types_when_frame_is_empty(name: str) -> None:
+    """Numeric columns retain their types even without rows."""
+    expected = pd.DataFrame({
+        "rate": pd.Series(dtype="float64"),
+        "count": pd.Series(dtype="int64"),
+    })
+
+    actual = _round_trip(name, expected)
+
+    pd.testing.assert_frame_equal(actual, expected)
+
+
+def test_csv_infers_object_columns_when_frame_is_empty() -> None:
+    """CSV infers the object type for every column without values."""
     frame = pd.DataFrame({
         "rate": pd.Series(dtype="float64"),
         "count": pd.Series(dtype="int64"),
     })
-    expected = frame.astype(object) if name == "pandas.csv" else frame
 
-    pd.testing.assert_frame_equal(
-        _round_trip(name, frame),
-        expected,
-        check_index_type=False if name == "pandas.csv" else "equiv",
-    )
+    actual = _round_trip("pandas.csv", frame)
+
+    expected = frame.astype(object)
+    pd.testing.assert_frame_equal(actual, expected, check_index_type=False)
 
 
-def test_parquet_stringifies_mixed_column_names_and_numeric_index_name() -> None:
+def test_parquet_stringifies_labels_when_axes_include_numbers() -> None:
+    """Parquet converts mixed column labels and the numeric index name to strings."""
     frame = pd.DataFrame(
         [[1, 2, 3]], columns=["a", 0, 1.5], index=pd.Index([1], name=7)
     )
-    expected = frame.rename(columns=str).rename_axis("7")
 
     with pytest.warns(UserWarning, match="roundtrip"):
         actual = _round_trip("pandas.parquet", frame)
 
+    expected = frame.rename(columns=str).rename_axis("7")
     pd.testing.assert_frame_equal(actual, expected)
 
 

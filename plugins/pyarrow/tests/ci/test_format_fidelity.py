@@ -14,25 +14,67 @@ def _round_trip(name: str, table: pa.Table) -> pa.Table:
     return recorder.loads(recorder.dumps(table))
 
 
-FORMATS = ["pyarrow.parquet", "pyarrow.feather", "pyarrow.csv"]
+FORMATS = ("pyarrow.parquet", "pyarrow.feather", "pyarrow.csv")
 
 
 @pytest.mark.parametrize("name", FORMATS)
-def test_float_precision_and_null_positions(name: str) -> None:
-    table = pa.table({
-        "rate": [None, 1.23e-12, 1.0000000000123, None, 0.0],
-        "count": [1, 2, 3, 4, 5],
-    })
+def test_preserves_precision_when_round_tripping_floats(name: str) -> None:
+    """A lossless round trip must preserve even the last bit of each rate."""
+    expected = pa.table({"rate": [1.23e-12, 1.0000000000123, 0.0]})
 
-    assert _round_trip(name, table).equals(table)
+    actual = _round_trip(name, expected)
+
+    assert actual.equals(expected)
 
 
 @pytest.mark.parametrize("name", FORMATS)
-def test_empty_table_schema(name: str) -> None:
+def test_keeps_null_positions_when_rates_are_missing(name: str) -> None:
+    """Missing rates stay in their original rows, distinct from zero."""
+    expected = pa.table({"count": [1, 2, 3, 4, 5], "rate": [None, 1.5, 2.5, None, 0.0]})
+
+    actual = _round_trip(name, expected)
+
+    assert actual.equals(expected)
+
+
+@pytest.mark.parametrize("name", ("pyarrow.parquet", "pyarrow.feather"))
+def test_distinguishes_empty_strings_when_labels_are_missing(name: str) -> None:
+    """An empty label stays distinct from a missing label."""
+    expected = pa.table({"count": [1, 2, 3, 4, 5], "label": [None, "", "a", None, "b"]})
+
+    actual = _round_trip(name, expected)
+
+    assert actual.equals(expected)
+
+
+def test_csv_reads_missing_labels_as_empty_strings_when_loading_text() -> None:
+    """CSV loads both empty and missing labels as empty strings."""
+    table = pa.table({"count": [1, 2, 3, 4, 5], "label": [None, "", "a", None, "b"]})
+
+    actual = _round_trip("pyarrow.csv", table)
+
+    expected = pa.table({"count": [1, 2, 3, 4, 5], "label": ["", "", "a", "", "b"]})
+    assert actual.equals(expected)
+
+
+@pytest.mark.parametrize("name", ("pyarrow.parquet", "pyarrow.feather"))
+def test_preserves_column_types_when_table_is_empty(name: str) -> None:
+    """Numeric columns retain their types even without rows."""
+    expected = pa.schema([("rate", pa.float64()), ("count", pa.int64())]).empty_table()
+
+    actual = _round_trip(name, expected)
+
+    assert actual.equals(expected)
+
+
+def test_csv_infers_null_columns_when_table_is_empty() -> None:
+    """CSV infers the null type for every column without values."""
     table = pa.schema([("rate", pa.float64()), ("count", pa.int64())]).empty_table()
-    expected = pa.table({"rate": [], "count": []}) if name == "pyarrow.csv" else table
 
-    assert _round_trip(name, table).equals(expected)
+    actual = _round_trip("pyarrow.csv", table)
+
+    expected = pa.table({"rate": [], "count": []})
+    assert actual.equals(expected)
 
 
 TIME32_S = pa.array([datetime.time(1, 2, 3)], pa.time32("s"))
@@ -117,16 +159,6 @@ def test_csv_reads_a_number_like_string_back_as_a_number() -> None:
 
     expected = [1]
     assert actual == expected
-
-
-@pytest.mark.parametrize("name", FORMATS)
-def test_null_and_empty_string(name: str) -> None:
-    table = pa.table({"count": [1, 2, 3, 4, 5], "label": [None, "", "a", None, "b"]})
-    expected = table
-    if name == "pyarrow.csv":
-        expected = pa.table({"count": [1, 2, 3, 4, 5], "label": ["", "", "a", "", "b"]})
-
-    assert _round_trip(name, table).equals(expected)
 
 
 def test_csv_cannot_write_a_list_column() -> None:

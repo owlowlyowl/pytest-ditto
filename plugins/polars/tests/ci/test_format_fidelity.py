@@ -67,35 +67,66 @@ def test_ndjson_keeps_a_number_like_string() -> None:
     assert actual.equals(frame)
 
 
-@pytest.mark.parametrize(
-    "name", ["polars.parquet", "polars.ipc", "polars.csv", "polars.ndjson"]
-)
-def test_float_precision_null_positions_and_empty_strings(name: str) -> None:
-    frame = pl.DataFrame({
-        "rate": [None, 1.23e-12, 1.0000000000123, None, 0.0],
-        "label": [None, "", "a", None, "b"],
-    })
-
-    actual = _round_trip(name, frame)
-
-    assert actual.equals(frame)
-    assert actual.schema == frame.schema
+FORMATS = ("polars.parquet", "polars.ipc", "polars.csv", "polars.ndjson")
 
 
-@pytest.mark.parametrize("name", ["polars.parquet", "polars.ipc", "polars.csv"])
-def test_empty_frame_schema(name: str) -> None:
-    frame = pl.DataFrame(schema={"rate": pl.Float64, "count": pl.Int64})
-    expected = frame
-    if name == "polars.csv":
-        expected = pl.DataFrame(schema={"rate": pl.String, "count": pl.String})
+@pytest.mark.parametrize("name", FORMATS)
+def test_preserves_precision_when_round_tripping_floats(name: str) -> None:
+    """A lossless round trip must preserve even the last bit of each rate."""
+    expected = pl.DataFrame({"rate": [1.23e-12, 1.0000000000123, 0.0]})
 
-    actual = _round_trip(name, frame)
+    actual = _round_trip(name, expected)
 
     assert actual.equals(expected)
     assert actual.schema == expected.schema
 
 
-def test_ndjson_cannot_infer_a_schema_without_records() -> None:
+@pytest.mark.parametrize("name", FORMATS)
+def test_keeps_null_positions_when_rates_are_missing(name: str) -> None:
+    """Missing rates stay in their original rows, distinct from zero."""
+    expected = pl.DataFrame({"rate": [None, 1.5, 2.5, None, 0.0]})
+
+    actual = _round_trip(name, expected)
+
+    assert actual.equals(expected)
+    assert actual.schema == expected.schema
+
+
+@pytest.mark.parametrize("name", FORMATS)
+def test_distinguishes_empty_strings_when_labels_are_missing(name: str) -> None:
+    """An empty label stays distinct from a missing label."""
+    expected = pl.DataFrame({"label": [None, "", "a", None, "b"]})
+
+    actual = _round_trip(name, expected)
+
+    assert actual.equals(expected)
+    assert actual.schema == expected.schema
+
+
+@pytest.mark.parametrize("name", ("polars.parquet", "polars.ipc"))
+def test_preserves_column_types_when_frame_is_empty(name: str) -> None:
+    """Numeric columns retain their types even without rows."""
+    expected = pl.DataFrame(schema={"rate": pl.Float64, "count": pl.Int64})
+
+    actual = _round_trip(name, expected)
+
+    assert actual.equals(expected)
+    assert actual.schema == expected.schema
+
+
+def test_csv_infers_string_columns_when_frame_is_empty() -> None:
+    """CSV infers the string type for every column without values."""
+    frame = pl.DataFrame(schema={"rate": pl.Float64, "count": pl.Int64})
+
+    actual = _round_trip("polars.csv", frame)
+
+    expected = pl.DataFrame(schema={"rate": pl.String, "count": pl.String})
+    assert actual.equals(expected)
+    assert actual.schema == expected.schema
+
+
+def test_ndjson_raises_when_there_are_no_records() -> None:
+    """NDJSON needs at least one record to infer a schema."""
     frame = pl.DataFrame(schema={"rate": pl.Float64, "count": pl.Int64})
     recorder = recorders.get("polars.ndjson")
     raw = recorder.dumps(frame)
@@ -104,7 +135,10 @@ def test_ndjson_cannot_infer_a_schema_without_records() -> None:
         recorder.loads(raw)
 
 
-def test_csv_keeps_null_rows_in_a_single_column_frame() -> None:
-    frame = pl.DataFrame({"count": [None, 1, None, None, 3, None]})
+def test_csv_keeps_null_rows_when_frame_has_one_column() -> None:
+    """A null in the only column still occupies a row in CSV."""
+    expected = pl.DataFrame({"count": [None, 1, None, None, 3, None]})
 
-    assert _round_trip("polars.csv", frame).equals(frame)
+    actual = _round_trip("polars.csv", expected)
+
+    assert actual.equals(expected)
