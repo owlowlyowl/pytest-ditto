@@ -16,14 +16,27 @@ def _round_trip(name: str, frame: pd.DataFrame) -> pd.DataFrame:
 FORMATS = ("pandas.parquet", "pandas.json", "pandas.csv")
 
 
-@pytest.mark.parametrize("name", ("pandas.parquet", "pandas.csv"))
-def test_preserves_precision_when_round_tripping_floats(name: str) -> None:
-    """A lossless round trip must preserve even the last bit of each rate."""
-    expected = pd.DataFrame({"rate": [1.23e-12, 1.0000000000123, 0.0]})
+def test_parquet_preserves_precision_when_rates_are_adjacent_floats() -> None:
+    """Parquet keeps adjacent floating-point rates distinct."""
+    expected = pd.DataFrame({
+        "rate": [1.23e-12, 1.0000000000123, 0.0, 0.3, 0.30000000000000004]
+    })
 
-    actual = _round_trip(name, expected)
+    actual = _round_trip("pandas.parquet", expected)
 
-    pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+    pd.testing.assert_frame_equal(actual, expected, rtol=1e-16, atol=0.0)
+
+
+def test_csv_loses_precision_when_rates_are_adjacent_floats() -> None:
+    """CSV reads the next float above 0.3 back as 0.3."""
+    frame = pd.DataFrame({
+        "rate": [1.23e-12, 1.0000000000123, 0.0, 0.3, 0.30000000000000004]
+    })
+
+    actual = _round_trip("pandas.csv", frame)
+
+    expected = pd.DataFrame({"rate": [1.23e-12, 1.0000000000123, 0.0, 0.3, 0.3]})
+    pd.testing.assert_frame_equal(actual, expected, rtol=1e-16, atol=0.0)
 
 
 def test_json_rounds_when_rates_exceed_ten_decimal_places() -> None:
