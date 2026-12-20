@@ -2,8 +2,13 @@ name: Release artifacts
 
 # Builds and verifies the sdist and wheel of core and every plugin, and uploads
 # them as the `dist` artifact: one directory per package, dist/<distribution>/.
-# Called by CI, the pre-release test and the release, so all three build the same
-# way.
+#
+# Callers:
+# - release.yml publishes exactly the uploaded files, pinned to the tag's version.
+# - pre-release-test.yml rehearses the release build without a version.
+# - ci.yml builds and verifies without uploading, so a packaging mistake fails the
+#   PR. CI also runs inside the release checks, where a second `dist` artifact
+#   would clash with the one release.yml publishes.
 
 on:
   workflow_call:
@@ -12,6 +17,10 @@ on:
         description: Fail unless every package is at this version, e.g. the release tag.
         type: string
         default: ""
+      upload:
+        description: Upload the verified files as the `dist` artifact.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -45,6 +54,7 @@ jobs:
         run: pixi run -e build verify-artifacts ${VERSION:+--version "$VERSION"}
 
       - name: Upload the artifacts
+        if: inputs.upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

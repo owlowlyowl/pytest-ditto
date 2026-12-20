@@ -1,0 +1,203 @@
+name: Release checks
+
+# Everything a release must pass besides the package build: the CI baseline plus
+# the compatibility matrix that is too slow to run on every PR.
+#
+# Callers:
+# - release.yml, which publishes only if these checks and the artifacts pass.
+# - pre-release-test.yml, run manually to rehearse a release and weekly on main,
+#   so a break on a newer Python, macOS, Windows, the pandas floor or a backend
+#   shows up close to the change that caused it.
+#
+# Caches are read but never written: only pushes to main write them.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The Linux 3.12 checks from CI, including lock verification, coverage and
+  # the package build. The jobs below add what CI leaves out.
+  baseline:
+    name: Baseline
+    uses: ./.github/workflows/ci.yml
+
+  docs:
+    name: Build release documentation
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          cache: true
+          environments: docs
+          cache-write: false
+
+      - name: Build documentation
+        run: pixi run -e docs docs-build
+
+  test:
+    name: Test (Python 3.${{ matrix.python-version }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["13", "14"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          cache: true
+          environments: py3${{ matrix.python-version }}
+          cache-write: false
+
+      - name: Run tests (Python 3.${{ matrix.python-version }})
+        run: pixi run -e py3${{ matrix.python-version }} test
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-py3${{ matrix.python-version }}
+          path: .pytest/test-results.xml
+          retention-days: 30
+
+  test-plugin:
+    name: Plugin ${{ matrix.plugin }}${{ matrix.floor }} (Python 3.${{ matrix.python-version }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: [pandas, pickle, polars, pyarrow]
+        python-version: ["13", "14"]
+        floor: [""]
+        # pytest-ditto-pandas declares pandas>=2.2 and pyarrow>=16.1.0; this runs
+        # its suite at those floors.
+        include:
+          - plugin: pandas
+            python-version: "12"
+            floor: "-floor"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          cache: true
+          environments: ${{ matrix.plugin }}${{ matrix.floor }}-py3${{ matrix.python-version }}
+          cache-write: false
+
+      # Read-only (`pytest --ditto-verify`): runs the whole plugin suite against this
+      # commit's core and fails on any drift from the plugin's ditto.lock. An
+      # ordinary run would recreate a missing committed snapshot and hide it.
+      - name: Run plugin tests read-only against its ditto.lock
+        run: pixi run -e ${{ matrix.plugin }}${{ matrix.floor }}-py3${{ matrix.python-version }} verify-${{ matrix.plugin }}
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.plugin }}${{ matrix.floor }}-py3${{ matrix.python-version }}
+          path: plugins/${{ matrix.plugin }}/.pytest/test-results.xml
+          retention-days: 30
+
+  portable-json:
+    name: Cross-platform (${{ matrix.os }}, Python 3.${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        python-version: ["12", "13", "14"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          cache: true
+          environments: py3${{ matrix.python-version }}
+          cache-write: false
+
+      # The fixture, lock and drift modules check that snapshot keys don't
+      # depend on the platform's path separator.
+      - name: Run recorder, plugin discovery, fixture, lock and drift tests
+        run: >-
+          pixi run -e py3${{ matrix.python-version }} pytest
+          tests/ci/test_recorders.py
+          tests/ci/test_recorder_properties.py
+          tests/ci/test_recorder_files.py
+          tests/ci/test_plugins.py
+          tests/ci/test_fixture.py
+          tests/ci/test_lockfile.py
+          tests/ci/test_lockfile_session.py
+          tests/ci/test_verify_session.py
+          tests/ci/test_prune_session.py
+
+  integration:
+    name: Integration
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          cache: true
+          environments: integration
+          cache-write: false
+
+      - name: Run standalone integration suite
+        env:
+          DITTO_INTEGRATION_ARTIFACTS_DIR: .pytest/integration-artifacts
+        run: pixi run -e integration test-integration
+
+      - name: Upload integration test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-integration
+          path: .pytest/test-results.xml
+          retention-days: 30
+
+      - name: Upload integration artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-artifacts
+          path: .pytest/integration-artifacts
+          retention-days: 30
