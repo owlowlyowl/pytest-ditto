@@ -39,14 +39,19 @@ does. A filtered or failing one only adds entries; if you renamed anything, run
 ## Remove snapshots you no longer need
 
 Renaming or deleting a test, changing a parametrize ID, a key or a recorder all
-leave the old snapshot behind, because its name no longer matches anything. To
-clean up:
+leave the old snapshot behind, because its name no longer matches anything.
+If moving or deleting a whole module, identify its snapshots before rebuilding
+the lock. Once the old module prefix disappears from the lock and the suite,
+prune and verify can miss those files. Check them separately.
 
 ```bash
 ditto lock           # drop entries for snapshots no test produces any more
 ditto prune --check  # list what would be deleted
-ditto prune          # delete every stored snapshot the lock doesn't record
 ```
+
+Review the lock diff and preview before running `ditto prune`. If the preview
+created a snapshot missing from the lock, the next prune can delete it. Review
+the addition, rebuild the lock if intended, and repeat the preview first.
 
 `ditto lock` runs the whole suite and must pass; it refuses a filtered run. See
 [ditto lock](../cli/lock.md) and [ditto prune](../cli/prune.md), including why
