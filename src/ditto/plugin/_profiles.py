@@ -148,7 +148,7 @@ def resolve_profile(
             if unknown:
                 raise DittoInvalidProfileError(
                     name,
-                    f"unknown key(s) {', '.join(sorted(unknown))}; "
+                    f"unknown key(s) {', '.join(sorted(map(str, unknown)))}; "
                     "allowed keys are uri and storage_options.",
                 )
 

@@ -163,12 +163,11 @@ line-ending = "auto"
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
 
-[tool.basedpyright]
-pythonVersion = "3.12"
-typeCheckingMode = "standard"
-include = ["src", "plugins/pandas/src", "plugins/pickle/src", "plugins/polars/src", "plugins/pyarrow/src"]
-venvPath = ".pixi/envs"
-venv = "lint"
+[tool.ty.environment]
+python = ".pixi/envs/lint"
+
+[tool.ty.src]
+include = ["src", "plugins/*/src"]
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
@@ -188,11 +187,11 @@ polars = ">=1.0"
 pyarrow = ">=16.1.0"
 
 [tool.pixi.feature.lint.pypi-dependencies]
-basedpyright = ">=1.29"
+ty = ">=1.5.0,<2"
 
 [tool.pixi.feature.lint.tasks]
 lint = "pre-commit run --all"
-typecheck = "pre-commit run basedpyright --all-files"
+typecheck = "ty check"
 ruff-lint = "pre-commit run ruff-check --all-files"
 workflow-lint = "pre-commit run zizmor --all-files"
 
