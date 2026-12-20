@@ -12,6 +12,33 @@ any recorder plugin.
 
 ## Install the skill
 
+### With GitHub CLI
+
+From your project's Git repository, run the
+[`gh skill install`](https://cli.github.com/manual/gh_skill_install) command
+for your harness.
+
+```bash
+# Codex
+gh skill install owlowlyowl/pytest-ditto pytest-ditto --agent codex --pin main
+
+# Pi
+gh skill install owlowlyowl/pytest-ditto pytest-ditto --agent pi --pin main
+```
+
+- **Scope** defaults to the current project. Add `--scope user` to install
+  for your account across projects.
+- **Other harnesses** can use the same command with `--agent claude-code`,
+  `--agent github-copilot`, `--agent gemini-cli`, `--agent cursor`, or
+  `--agent opencode`. Run `gh skill install --help` for the full list.
+- **Version** defaults to the latest tagged release when one exists. The
+  examples use `--pin main` because release `2.0.0` predates the skill.
+  For a reproducible install, replace `main` with a tag or commit SHA that
+  includes the skill.
+
+For Codex, GitHub CLI installs into `.agents/skills/`, which Pi also reads.
+The Codex command alone covers both harnesses.
+
 ### As a Claude Code plugin
 
 The repository is also a Claude Code
@@ -43,6 +70,7 @@ the Python package with pip does not install it into an agent's configuration.
 | Harness | Project skill directory | Personal skill directory |
 | --- | --- | --- |
 | [Codex](https://learn.chatgpt.com/docs/build-skills) | `.agents/skills/` | `~/.agents/skills/` |
+| [Pi](https://docs.pi.dev/latest/skills) | `.pi/skills/` or `.agents/skills/` | `~/.pi/agent/skills/` or `~/.agents/skills/` |
 | [Claude Code](https://code.claude.com/docs/en/skills) | `.claude/skills/` | `~/.claude/skills/` |
 | [GitHub Copilot](https://docs.github.com/en/copilot/concepts/agents/about-agent-skills) | `.agents/skills/`, `.github/skills/`, or `.claude/skills/` | `~/.agents/skills/` or `~/.copilot/skills/` |
 | [Gemini CLI](https://geminicli.com/docs/cli/skills/) | `.agents/skills/` or `.gemini/skills/` | `~/.agents/skills/` or `~/.gemini/skills/` |
@@ -54,7 +82,7 @@ them except Claude Code, which reads only `.claude/skills/`; a project used
 with Claude Code and another harness needs a copy in each.
 
 For example, from this checkout, a POSIX shell can install a personal skill
-shared by Codex, Copilot, Gemini CLI, Cursor, and OpenCode:
+shared by Codex, Pi, Copilot, Gemini CLI, Cursor, and OpenCode:
 
 ```bash
 mkdir -p ~/.agents/skills
@@ -76,7 +104,7 @@ whole bundle available in that checkout.
 
 The description allows automatic selection for tasks that use or explicitly
 request pytest-ditto. You can also select it explicitly: `$pytest-ditto` in
-Codex, `/pytest-ditto` in Claude Code and Cursor, or
+Codex, `/skill:pytest-ditto` in Pi, `/pytest-ditto` in Claude Code and Cursor, or
 `/pytest-ditto:pytest-ditto` when Claude Code installed it as a plugin. For
 example:
 
