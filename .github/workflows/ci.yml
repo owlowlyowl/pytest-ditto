@@ -94,9 +94,14 @@ jobs:
 
       # Fails below the `fail_under` minimum in pyproject.toml, on PRs too, so a
       # coverage drop can't merge and turn main red.
+      #
+      # `-n auto` runs one pytest-xdist worker per CPU and pytest-cov merges their
+      # coverage. It is passed here, not in the `test-cov` task: under
+      # distribution the plugin doesn't update ditto.lock, which local runs rely
+      # on. The verify step above checks the lock instead.
       - name: Run core tests with branch coverage
         if: ${{ !cancelled() && steps.pixi.outcome == 'success' }}
-        run: pixi run -e py312 test-cov
+        run: pixi run -e py312 test-cov -n auto
 
       # PRs keep reports only when a job fails; other runs always keep them.
       - name: Upload test results

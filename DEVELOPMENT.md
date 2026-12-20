@@ -302,7 +302,7 @@ Pull requests to `main` and pushes to `main` run eight jobs in
 - **Quality** runs Ruff, basedpyright and zizmor in one Pixi environment.
   Each runs even if an earlier one fails, so one run reports every problem.
 - **Core** verifies committed snapshots, then runs the core suite with branch
-  coverage (80% minimum).
+  coverage (80% minimum), distributed with `pytest-xdist` (`-n auto`).
 - **Plugins** runs four independent jobs. Each runs its full plugin suite in
   read-only mode against the plugin's `ditto.lock`.
 - **Packages** builds and verifies every wheel and sdist without uploading

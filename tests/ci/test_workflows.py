@@ -56,7 +56,7 @@ def test_enforces_coverage_when_checking_a_pull_request() -> None:
     actual = [
         step.get("if", "")
         for step in core["steps"]
-        if step.get("run") == "pixi run -e py312 test-cov"
+        if step.get("run", "").startswith("pixi run -e py312 test-cov")
     ]
 
     assert len(actual) == 1
