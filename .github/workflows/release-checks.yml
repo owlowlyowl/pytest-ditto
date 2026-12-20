@@ -68,8 +68,9 @@ jobs:
           environments: py3${{ matrix.python-version }}
           cache-write: false
 
+      # Distributed across one pytest-xdist worker per CPU, as in CI's core job.
       - name: Run tests (Python 3.${{ matrix.python-version }})
-        run: pixi run -e py3${{ matrix.python-version }} test
+        run: pixi run -e py3${{ matrix.python-version }} test -n auto
 
       - name: Upload test results
         if: always()
