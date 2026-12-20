@@ -40,6 +40,7 @@ jobs:
       - name: Build documentation
         run: pixi run -e docs docs-build
 
+      # Only runs that deploy need the Pages artifact; PRs just check the build.
       - name: Upload artifact
         if: >-
           github.ref == 'refs/heads/main' &&

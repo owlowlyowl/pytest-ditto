@@ -239,7 +239,7 @@ Two jobs run in parallel before publishing.
 
 - `release-artifacts.yml` builds and verifies every wheel and source distribution
   against the tag's version.
-- `release-checks.yml` runs the main branch checks and builds the documentation.
+- `release-checks.yml` runs the CI checks and builds the documentation.
   It adds the core and plugin suites on Python 3.13 and 3.14, the pandas
   dependency floor on 3.12, and portability tests on Windows and macOS for
   all three Python versions. The standalone integration suite exercises local,
@@ -251,7 +251,8 @@ publish can be retried.
 
 To rehearse a release, run **Pre-release Testing** manually on the desired
 branch or tag. It uses the same workflows without requiring a specific
-package version or publishing anything.
+package version or publishing anything. It also runs weekly on `main`, so the
+full compatibility matrix catches breakage between releases.
 
 ## Examples
 
@@ -295,20 +296,25 @@ pixi run -e examples examples-redis-reset      # remove container + volume
 
 ## CI
 
-Pull requests to `main` run seven jobs in `.github/workflows/ci.yml`.
+Pull requests to `main` and pushes to `main` run eight jobs in
+`.github/workflows/ci.yml`, all on Linux with Python 3.12.
 
 - **Quality** runs Ruff, basedpyright and zizmor in one Pixi environment.
-- **Core** verifies committed snapshots before running the Python 3.12 suite.
-- **Plugins** runs four independent Python 3.12 jobs. Each runs its full
-  plugin suite in read-only mode against the plugin's `ditto.lock`.
+  Each runs even if an earlier one fails, so one run reports every problem.
+- **Core** verifies committed snapshots, then runs the core suite with branch
+  coverage (80% minimum).
+- **Plugins** runs four independent jobs. Each runs its full plugin suite in
+  read-only mode against the plugin's `ditto.lock`.
+- **Packages** builds and verifies every wheel and sdist without uploading
+  them.
 - **CI** requires every job above to succeed.
 
 Failed PR jobs retain test reports for seven days. Separate workflows provide
-the required **Kind label** and **Build documentation** checks.
+the required **Kind label** and **Build documentation** checks. Pushes to `main`
+also deploy the documentation to GitHub Pages.
 
-Pushes to `main` run the same checks with branch coverage enabled for the core
-suite (80% minimum). The documentation workflow deploys to GitHub Pages.
-The full compatibility matrix runs during [release checks](#releasing).
+The full compatibility matrix runs in [release checks](#releasing): on every
+release, on a manual **Pre-release Testing** run and weekly on `main`.
 
 ## Project Layout
 

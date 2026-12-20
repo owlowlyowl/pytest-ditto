@@ -1,5 +1,17 @@
 name: Test
 
+# The fast checks every PR and every push to main must pass: Linux, Python 3.12.
+# The `CI` job at the end is the one check the main ruleset requires from this
+# workflow, so every other job must be in its `needs`.
+#
+# release-checks.yml also calls this workflow as its baseline and adds the full
+# compatibility matrix (Python 3.13 and 3.14, macOS, Windows, dependency floors,
+# backend integration). That matrix runs on releases, on manual rehearsals and
+# weekly; see pre-release-test.yml.
+#
+# A called workflow sees its caller's event, so `github.event_name` here is
+# `release`, `workflow_dispatch` or `schedule` when release-checks.yml runs it.
+
 run-name: "[Test] ${{ github.event.pull_request.title || github.ref_name }}"
 
 on:
@@ -12,8 +24,9 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR cancels its previous run. Pushes to main are grouped by run,
-# so every commit on main is tested.
+# A new push to a PR cancels its previous run. Every other run gets its own group,
+# so each commit on main is tested and a call from release-checks.yml never
+# waits on or cancels another run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,6 +43,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup pixi
+        id: pixi
         uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           pixi-version: v0.81.0
@@ -37,15 +51,19 @@ jobs:
           environments: lint
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+      # Each check runs even if an earlier one failed, so one run reports every
+      # problem. A failed setup still stops the job.
       - name: Run ruff
         run: pixi run -e lint ruff-lint
 
       - name: Run basedpyright
+        if: ${{ !cancelled() && steps.pixi.outcome == 'success' }}
         run: pixi run -e lint typecheck
 
       # The token enables zizmor's online audits, e.g. that each pinned SHA belongs to
       # the action's repository and that no pinned version has a known advisory.
       - name: Run zizmor
+        if: ${{ !cancelled() && steps.pixi.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: pixi run -e lint workflow-lint
@@ -61,6 +79,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup pixi
+        id: pixi
         uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           pixi-version: v0.81.0
@@ -68,18 +87,18 @@ jobs:
           environments: py312
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      # Verify before pytest can recreate a missing snapshot.
+      # Verify before pytest can recreate a missing snapshot. The tests still run
+      # if verification fails, so one run reports both.
       - name: Verify committed snapshots against ditto.lock
         run: pixi run -e py312 verify
 
-      - name: Run core tests
-        if: github.event_name == 'pull_request'
-        run: pixi run -e py312 test
-
+      # Fails below the `fail_under` minimum in pyproject.toml, on PRs too, so a
+      # coverage drop can't merge and turn main red.
       - name: Run core tests with branch coverage
-        if: github.event_name != 'pull_request'
+        if: ${{ !cancelled() && steps.pixi.outcome == 'success' }}
         run: pixi run -e py312 test-cov
 
+      # PRs keep reports only when a job fails; other runs always keep them.
       - name: Upload test results
         if: failure() || (always() && github.event_name != 'pull_request')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,9 +129,13 @@ jobs:
           environments: ${{ matrix.plugin }}-py312
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+      # Read-only (`ditto verify`): runs the whole plugin suite and fails on any
+      # drift from the plugin's ditto.lock. An ordinary run would recreate a
+      # missing committed snapshot and hide it.
       - name: Verify plugin snapshots and tests
         run: pixi run -e ${{ matrix.plugin }}-py312 verify-${{ matrix.plugin }}
 
+      # PRs keep reports only when a job fails; other runs always keep them.
       - name: Upload test results
         if: failure() || (always() && github.event_name != 'pull_request')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,10 +144,20 @@ jobs:
           path: plugins/${{ matrix.plugin }}/.pytest/test-results.xml
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
 
+  # Builds and verifies every wheel and sdist, as a release would, in under a
+  # minute. Nothing is uploaded; see release-artifacts.yml.
+  packages:
+    name: Packages
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      upload: false
+
+  # The one check from this workflow the main ruleset requires. It fails unless
+  # every other job succeeded; tests/ci/test_workflows.py keeps `needs` complete.
   ci:
     name: CI
     if: always()
-    needs: [quality, core, plugins]
+    needs: [quality, core, plugins, packages]
     runs-on: ubuntu-26.04
     permissions: {}
     steps:

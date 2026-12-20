@@ -1,5 +1,16 @@
 name: Release checks
 
+# Everything a release must pass besides the package build: the CI baseline plus
+# the compatibility matrix that is too slow to run on every PR.
+#
+# Callers:
+# - release.yml, which publishes only if these checks and the artifacts pass.
+# - pre-release-test.yml, run manually to rehearse a release and weekly on main,
+#   so a break on a newer Python, macOS, Windows, the pandas floor or a backend
+#   shows up close to the change that caused it.
+#
+# Caches are read but never written: only pushes to main write them.
+
 on:
   workflow_call:
 
@@ -7,8 +18,10 @@ permissions:
   contents: read
 
 jobs:
-  # Reuse the Linux 3.12 checks, including lock verification and coverage.
+  # The Linux 3.12 checks from CI, including lock verification, coverage and
+  # the package build. The jobs below add what CI leaves out.
   baseline:
+    name: Baseline
     uses: ./.github/workflows/ci.yml
 
   docs:

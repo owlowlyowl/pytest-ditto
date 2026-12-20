@@ -9,8 +9,17 @@ import yaml
 WORKFLOWS = Path(__file__).parents[2] / ".github/workflows"
 
 
+def _workflow(filename: str):
+    return yaml.safe_load((WORKFLOWS / filename).read_text())
+
+
 def _jobs(filename: str):
-    return yaml.safe_load((WORKFLOWS / filename).read_text())["jobs"]
+    return _workflow(filename)["jobs"]
+
+
+def _triggers(filename: str):
+    # YAML 1.1 reads the bare key `on` as the boolean True.
+    return _workflow(filename)[True]
 
 
 def _required_commands(job):
@@ -31,13 +40,38 @@ def test_requires_every_job_when_reporting_ci() -> None:
     assert actual == expected
 
 
-def test_limits_jobs_when_checking_a_pull_request() -> None:
-    """PRs run quality checks, core and one job per plugin before the CI gate."""
-    jobs = _jobs("ci.yml")
+def test_can_be_called_when_release_checks_reuse_ci() -> None:
+    """release-checks.yml runs ci.yml as its baseline, so CI must be callable."""
+    # Without the trigger, nothing fails until a release tag starts the
+    # release workflow.
+    actual = _triggers("ci.yml")
 
-    actual = set(jobs)
+    assert "workflow_call" in actual
 
-    expected = {"quality", "core", "plugins", "ci"}
+
+def test_enforces_coverage_when_checking_a_pull_request() -> None:
+    """The coverage minimum fails the PR, not main after the merge."""
+    core = _jobs("ci.yml")["core"]
+
+    actual = [
+        step.get("if", "")
+        for step in core["steps"]
+        if step.get("run") == "pixi run -e py312 test-cov"
+    ]
+
+    assert len(actual) == 1
+    assert "event_name" not in actual[0]
+
+
+def test_builds_without_uploading_when_checking_a_pull_request() -> None:
+    """CI verifies the packages but leaves the `dist` artifact to the release."""
+    # A release runs CI inside release-checks.yml; a second `dist` upload in
+    # the same run would fail.
+    packages = _jobs("ci.yml")["packages"]
+
+    actual = (packages["uses"], packages["with"])
+
+    expected = ("./.github/workflows/release-artifacts.yml", {"upload": False})
     assert actual == expected
 
 
@@ -101,6 +135,14 @@ def test_checks_dependency_floors_when_releasing_pandas() -> None:
 
     expected = {"plugin": "pandas", "python-version": "12", "floor": "-floor"}
     assert expected in actual
+
+
+def test_runs_weekly_when_no_release_is_made() -> None:
+    """The full release checks also run on a schedule between releases."""
+    actual = _triggers("pre-release-test.yml")
+
+    assert "schedule" in actual
+    assert "workflow_dispatch" in actual
 
 
 def test_covers_non_linux_platforms_when_checking_portability() -> None:
