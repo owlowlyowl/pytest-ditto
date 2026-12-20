@@ -84,7 +84,7 @@ def _by_file_and_test(
 
 def _write_counts(writes: Sequence[SnapshotWrite]) -> Text:
     """One line counting each write outcome: '2 created · 1 rewritten'."""
-    counts = Counter(write.outcome for write in writes)
+    counts: Counter[str] = Counter(write.outcome for write in writes)
     parts = [
         (f"{counts[outcome]} {label}", f"bold {colour}")
         for outcome, (label, colour) in _WRITE_LABELS.items()

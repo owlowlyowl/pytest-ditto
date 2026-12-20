@@ -36,7 +36,7 @@ pixi manages multiple isolated environments for different tasks:
 | `pickle-py312`–`py314` | Test the pickle plugin | pytest-ditto-pickle (editable) |
 | `polars-py312`–`py314` | Test the polars plugin | pytest-ditto-polars (editable) |
 | `pyarrow-py312`–`py314` | Test the PyArrow plugin | pytest-ditto-pyarrow (editable) |
-| `lint` | Linting and type checking | pre-commit, ruff, basedpyright |
+| `lint` | Linting and type checking | pre-commit, ruff, ty |
 | `docs` | Documentation | zensical, mkdocstrings-python |
 | `build` | Package building | uv |
 | `examples` | Run backend examples | duckdb, redis, psycopg2 |
@@ -136,13 +136,15 @@ DITTO_INTEGRATION_ARTIFACTS_DIR=.pytest/integration-artifacts pixi run -e integr
 
 ## Linting & Type Checking
 
-Run all linters (ruff check, ruff format, basedpyright, zizmor) via pre-commit:
+Run all linters (ruff check, ruff format, ty, zizmor) via pre-commit:
 
 ```bash
 pixi run -e lint lint
 ```
 
-Run the type checker standalone:
+[ty](https://docs.astral.sh/ty/) checks the core package and each plugin under
+`plugins/*/src/`. It uses the minimum Python version from `requires-python` and
+resolves dependencies from the Pixi `lint` environment. Run it with
 
 ```bash
 pixi run -e lint typecheck
@@ -165,7 +167,7 @@ The project uses pre-commit with local hooks that run through pixi. The hooks ar
 
 1. **ruff** — linting with auto-fix (`src/` and `tests/`)
 2. **ruff-format** — code formatting (`src/` and `tests/`)
-3. **basedpyright** — type checking (`src/`)
+3. **ty** — type checking (`src/` and `plugins/*/src/`)
 
 Install pre-commit hooks for automatic checks on commit:
 
@@ -299,7 +301,7 @@ pixi run -e examples examples-redis-reset      # remove container + volume
 Pull requests to `main` and pushes to `main` run eight jobs in
 `.github/workflows/ci.yml`, all on Linux with Python 3.12.
 
-- **Quality** runs Ruff, basedpyright and zizmor in one Pixi environment.
+- **Quality** runs Ruff, ty and zizmor in one Pixi environment.
   Each runs even if an earlier one fails, so one run reports every problem.
 - **Core** verifies committed snapshots, then runs the core suite with branch
   coverage (80% minimum).

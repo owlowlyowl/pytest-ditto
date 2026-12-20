@@ -29,9 +29,9 @@ repos:
         types_or: [python, pyi]
         require_serial: true
         verbose: true
-      - id: basedpyright
-        name: basedpyright
-        entry: pixi run -e lint basedpyright
+      - id: ty
+        name: ty
+        entry: pixi run -e lint typecheck
         language: system
         files: ^(src|plugins/[^/]+/src)/
         types_or: [python, pyi]

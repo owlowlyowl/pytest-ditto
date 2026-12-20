@@ -11,7 +11,12 @@ from fsspec.implementations.local import LocalFileSystem
 from ditto._atomic import is_temp_name, write_atomically
 
 if TYPE_CHECKING:
+    from typing import TypedDict
+
     from fsspec import AbstractFileSystem
+
+    class _FileInfo(TypedDict, total=False):
+        size: int | str | None
 
 
 __all__ = ("FsspecMapping",)
@@ -88,7 +93,7 @@ class FsspecMapping(MutableMapping[str, bytes]):
         p = self._full_path(key)
         try:
             with self._fs.open(p, "rb") as f:
-                return f.read()  # type: ignore[return-value]  # fsspec binary mode
+                return f.read()
         except FileNotFoundError:
             raise KeyError(key)
 
@@ -107,7 +112,7 @@ class FsspecMapping(MutableMapping[str, bytes]):
             write_atomically(Path(p), value)
             return
         with self._fs.open(p, "wb") as f:
-            f.write(value)  # type: ignore[arg-type]  # fsspec binary mode
+            f.write(value)
 
     def __delitem__(self, key: str) -> None:
         p = self._full_path(key)
@@ -143,8 +148,8 @@ class FsspecMapping(MutableMapping[str, bytes]):
         if not self._fs.exists(self._root):
             return
         prefix = self._root + "/"
-        entries: dict[str, dict[str, object]] = self._fs.find(self._root, detail=True)  # type: ignore[assignment]
+        entries: dict[str, _FileInfo] = self._fs.find(self._root, detail=True)
         for path, info in entries.items():
             if not path.startswith(prefix) or (self._local and _is_leftover_temp(path)):
                 continue
-            yield path[len(prefix) :], int(info.get("size") or 0), _info_mtime(info)  # type: ignore[arg-type]
+            yield path[len(prefix) :], int(info.get("size") or 0), _info_mtime(info)
