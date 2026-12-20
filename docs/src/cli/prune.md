@@ -41,7 +41,7 @@ ditto prune --shared
   only when no other branch or project writes to the target: their snapshots
   look like orphans. See
   [Sharing a target](../concepts/lock-file.md#sharing-a-target).
-- `--check` previews exactly what `ditto prune` would delete, grouped by target
+- `--check` lists the deletion candidates for this run, grouped by target
   under **would prune**. Orphans in a shared target are listed apart, under
   **shared**, because prune only deletes them with `--shared`; with
   `ditto prune --check --shared` they're listed under **would prune** too.
@@ -55,9 +55,17 @@ ditto prune --shared
 
 !!! note "A deletion preview still runs tests"
     Prune can record missing snapshots during its test run, including with
-    `--check`. That flag suppresses deletion; it does not make recording
-    read-only. Use `ditto verify` to run tests without writing snapshots or
-    the lock.
+    `--check`. If the preview warns that a snapshot was produced but is absent
+    from the lock, stop before pruning. The next run can delete that snapshot
+    even though the preview didn't list it for deletion. Review the snapshot,
+    run `ditto lock` if the addition is intended, and repeat the preview.
+    Use `ditto verify` to run tests without writing snapshots or the lock.
+
+!!! note "Renaming or removing a test module"
+    Once neither the lock nor the run references the old module in a target,
+    prune and verify can both miss its leftover snapshots. Compare the previous
+    lock and storage inventory with the remaining files before removing any
+    confirmed obsolete snapshots.
 
 !!! note
     Prune needs a single process. Under pytest-xdist distribution (`-n N`, or

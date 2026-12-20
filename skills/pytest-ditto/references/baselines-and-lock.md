@@ -56,14 +56,21 @@ A test rename, parametrize ID, key, or recorder change creates a different
 snapshot identity and leaves the old one behind. Let ditto generate the names;
 do not infer them from their readable labels or rename files to guess the hash.
 
-When the task includes removing the obsolete baselines:
+When the task includes removing obsolete baselines, work in stages.
 
-```bash
-ditto lock
-ditto prune --check
-ditto prune
-ditto verify
-```
+1. Before moving or deleting a test module, save its lock entries and identify
+   the corresponding stored snapshots. If the move already happened, use the
+   previous lock and version history to establish ownership.
+2. Run `ditto lock` and review the lock diff and any new baselines.
+3. Run `ditto prune --check`. If it reports a snapshot produced this run but
+   absent from the lock, **stop before deleting**. The preview protects that
+   snapshot only for this run. The next prune can delete it as an orphan.
+   Review the new value and resolve why the lock missed it. If intended,
+   rebuild the lock and repeat the preview. If it recurs, report the drift
+   and leave storage intact.
+4. Run `ditto prune` only if every deletion candidate is authorized. Check
+   the old module's storage separately after a module move or removal, then
+   run `ditto verify`.
 
 `ditto lock` must run the full configured suite, without positional paths or
 node IDs or filters such as `-k`, `-m`, `--lf`, or `--ff`. It refuses narrowed or
@@ -75,10 +82,15 @@ and preserves entries for tests that were skipped, xfailed, or excluded from
 execution. Do not treat a machine-specific skip as proof that its snapshots are
 obsolete.
 
-Prune deletes keys absent from the lock under owned test-module prefixes. A
-filtered run examines fewer targets, but can delete every eligible orphan in
-each one it examines. Keys created during that run are kept and reported as
-unsynced. `--check` suppresses deletion, not recording.
+Prune and verify look for orphans only under module prefixes present in the
+run or the lock for that target. After a rebuild drops the last entry for an
+old module, both commands can miss its files even when other tests still use
+the target. Compare the previous inventory with storage (`ditto list` for local
+snapshots). Remove only confirmed, authorized obsolete snapshots. Leave
+ambiguous files in place and report them.
+
+A filter can narrow the targets examined, but prune can still delete every
+eligible orphan in each one.
 
 Read [backends](backends.md) before pruning a remote target or a local path
 outside the project. `--shared` acknowledges potential shared storage; it does

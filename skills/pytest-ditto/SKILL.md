@@ -62,10 +62,11 @@ scope of a filtered run or a run that exercises no snapshot targets.
 Verify, lock, and prune require a single process. If pytest configuration enables
 xdist distribution, pass `-n 0` in an environment with pytest-xdist installed.
 
-Read [baselines and the lock](references/baselines-and-lock.md) before rebuilding
-ownership, pruning, cleaning, or migrating baselines. Let ditto generate snapshot
-identities and lock entries; the reference explains the target-retirement
-exception. Keep baseline updates and deletions within the authorized task.
+Read [baselines and the lock](references/baselines-and-lock.md) before moving
+or deleting test modules, rebuilding the lock, pruning, cleaning, or migrating
+baselines. Let ditto generate snapshot identities and lock entries. The
+reference explains the exception for retiring a target. Keep baseline
+updates and deletions within the authorized task.
 
 Read [backends](references/backends.md) when remote storage, profiles,
 credentials, live inventory, or shared targets affect the task. Do not add
