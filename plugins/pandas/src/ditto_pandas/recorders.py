@@ -28,6 +28,8 @@ class _Marker(TypedDict):
     version: int
     series: NotRequired[_SeriesMarker]
     index_freq: NotRequired[str]
+    column_names: NotRequired[list[_Name | list[_Name]]]
+    index_names: NotRequired[list[_Name | list[_Name]]]
 
 
 _MARKER_KEY = "ditto"
@@ -86,7 +88,66 @@ def _freqstr(index: pd.Index) -> str | None:
     return index.freqstr if rebuilt == index.freq else None
 
 
-def _split(data: Frame, *, keep_freq: bool) -> tuple[pd.DataFrame, str | None]:
+def _encode_names(
+    names: Iterable[Hashable],
+) -> list[_Name | list[_Name]] | None:
+    try:
+        return [_encode_name(name) for name in names]
+    except TypeError:
+        return None
+
+
+def _parquet_names(frame: pd.DataFrame, marker: _Marker) -> pd.DataFrame:
+    columns = frame.columns
+    if (
+        not isinstance(columns, pd.MultiIndex)
+        and columns.is_unique
+        and columns.inferred_type.startswith("mixed")
+        and (column_names := _encode_names(columns)) is not None
+        and any(
+            n is not None
+            and not isinstance(n, str)
+            and not (isinstance(n, float) and np.isnan(n))
+            for n in column_names
+        )
+    ):
+        marker["column_names"] = column_names
+        # Avoid ambiguous Arrow fields (e.g. columns 0 and "0").
+        labels = [str(n) for n in columns]
+        if len(set(labels)) != len(labels):
+            labels = [f"__ditto_column_{i}__" for i in range(len(labels))]
+        frame = frame.copy(deep=False)
+        frame.columns = pd.Index(labels, name=columns.name)
+
+    index = frame.index
+    if (
+        any(
+            n is not None
+            and not isinstance(n, str)
+            and (not isinstance(index, pd.RangeIndex) or isinstance(n, tuple))
+            for n in index.names
+        )
+        and (names := _encode_names(index.names)) is not None
+    ):
+        marker["index_names"] = names
+        taken = {str(n) for n in frame.columns} | set(index.names)
+        index_labels = list(index.names)
+        for i, name in enumerate(index_labels):
+            if name is None or isinstance(name, str):
+                continue
+            label = f"__ditto_index_{i}__"
+            while label in taken:
+                label += "_"
+            index_labels[i] = label
+            taken.add(label)
+        frame = frame.copy(deep=False)
+        frame.index = index.set_names(index_labels)
+    return frame
+
+
+def _split(
+    data: Frame, *, keep_freq: bool, keep_names: bool = False
+) -> tuple[pd.DataFrame, str | None]:
     """The frame to write, and the marker JSON to write with it.
 
     The marker is None for a DataFrame with nothing to add, so its bytes are the
@@ -102,12 +163,16 @@ def _split(data: Frame, *, keep_freq: bool) -> tuple[pd.DataFrame, str | None]:
         frame = data
     if keep_freq and (freq := _freqstr(data.index)) is not None:
         marker["index_freq"] = freq
+    if keep_names:
+        frame = _parquet_names(frame, marker)
     if marker.keys() == {"version"}:
         return frame, None
     return frame, _json.dumps(marker, separators=(",", ":"))
 
 
-def _join(frame: pd.DataFrame, marker: _Marker | None) -> Frame:
+def _join(
+    frame: pd.DataFrame, marker: _Marker | None, *, keep_names: bool = False
+) -> Frame:
     if marker is None:
         return frame
     if marker["version"] != _MARKER_VERSION:
@@ -115,6 +180,16 @@ def _join(frame: pd.DataFrame, marker: _Marker | None) -> Frame:
             f"the ditto marker has version {marker['version']!r}; this "
             f"pytest-ditto-pandas reads version {_MARKER_VERSION}"
         )
+    if keep_names:
+        if (columns := marker.get("column_names")) is not None:
+            frame.columns = pd.Index(
+                [_decode_name(n) for n in columns],
+                dtype=object,
+                tupleize_cols=False,
+                name=frame.columns.name,
+            )
+        if (names := marker.get("index_names")) is not None:
+            frame.index = frame.index.set_names([_decode_name(n) for n in names])
     if (freq := marker.get("index_freq")) is not None:
         index = frame.index
         if not isinstance(index, _FREQ_INDEXES):
@@ -134,7 +209,7 @@ def _parquet_dumps(data: Frame) -> bytes:
     # pandas writes and reads the data, so the file keeps what pandas stores
     # (attrs, for one) on every pandas version. A marker is added to the schema
     # metadata of the file pandas wrote.
-    frame, marker = _split(data, keep_freq=True)
+    frame, marker = _split(data, keep_freq=True, keep_names=True)
     buffer = io.BytesIO()
     frame.to_parquet(buffer)
     if marker is None:
@@ -150,7 +225,9 @@ def _parquet_loads(raw: bytes) -> Frame:
     meta = pq.read_schema(io.BytesIO(raw)).metadata or {}
     marker = meta.get(_MARKER_KEY.encode())
     frame = pd.read_parquet(io.BytesIO(raw))
-    return _join(frame, None if marker is None else _json.loads(marker))
+    return _join(
+        frame, None if marker is None else _json.loads(marker), keep_names=True
+    )
 
 
 parquet: Recorder[Frame] = Recorder(dumps=_parquet_dumps, loads=_parquet_loads)

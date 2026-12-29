@@ -110,17 +110,36 @@ def test_csv_infers_object_columns_when_frame_is_empty() -> None:
     pd.testing.assert_frame_equal(actual, expected, check_index_type=False)
 
 
-def test_parquet_stringifies_labels_when_axes_include_numbers() -> None:
-    """Parquet converts mixed column labels and the numeric index name to strings."""
-    frame = pd.DataFrame(
-        [[1, 2, 3]], columns=["a", 0, 1.5], index=pd.Index([1], name=7)
-    )
-
-    with pytest.warns(UserWarning, match="roundtrip"):
-        actual = _round_trip("pandas.parquet", frame)
-
-    expected = frame.rename(columns=str).rename_axis("7")
+@pytest.mark.parametrize(
+    ("columns", "index"),
+    [
+        (["a", 0, 1.5, True], pd.RangeIndex(1)),
+        (["3", 3], pd.Index([5], name=3)),
+        (["a"], pd.Index([5], name=0)),
+        (["a"], pd.Index([5], name=1.5)),
+        (["a", (2, "x")], pd.MultiIndex.from_tuples([(5, 6)], names=[0, True])),
+    ],
+)
+def test_parquet_preserves_mixed_labels_and_numeric_index_names(
+    columns: list, index: pd.Index
+) -> None:
+    expected = pd.DataFrame([range(len(columns))], columns=columns, index=index)
+    frame = expected.copy()
+    actual = _round_trip("pandas.parquet", frame)
     pd.testing.assert_frame_equal(actual, expected)
+    pd.testing.assert_frame_equal(frame, expected)
+    for got, want in (
+        (actual.columns, expected.columns),
+        (actual.index.names, expected.index.names),
+    ):
+        assert list(got) == list(want)
+        assert [type(n) for n in got] == [type(n) for n in want]
+
+
+@pytest.mark.parametrize("columns", [["a", None], [1, 2], [1.5, 2.5], ["a", "b"]])
+def test_parquet_keeps_unaffected_snapshot_bytes(columns: list) -> None:
+    frame = pd.DataFrame([[1, 2]], columns=columns, index=pd.RangeIndex(1, name=0))
+    assert recorders.get("pandas.parquet").dumps(frame) == frame.to_parquet()
 
 
 @pytest.mark.parametrize(
