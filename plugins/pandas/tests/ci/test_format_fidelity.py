@@ -1,8 +1,11 @@
 """What each pandas format keeps when a frame is recorded and loaded."""
 
+import io
+
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from ditto import recorders
@@ -110,17 +113,72 @@ def test_csv_infers_object_columns_when_frame_is_empty() -> None:
     pd.testing.assert_frame_equal(actual, expected, check_index_type=False)
 
 
-def test_parquet_stringifies_labels_when_axes_include_numbers() -> None:
-    """Parquet converts mixed column labels and the numeric index name to strings."""
-    frame = pd.DataFrame(
-        [[1, 2, 3]], columns=["a", 0, 1.5], index=pd.Index([1], name=7)
-    )
-
-    with pytest.warns(UserWarning, match="roundtrip"):
-        actual = _round_trip("pandas.parquet", frame)
-
-    expected = frame.rename(columns=str).rename_axis("7")
+@pytest.mark.parametrize(
+    ("columns", "index"),
+    [
+        (["a", 0, 1.5, True], pd.RangeIndex(1)),
+        (["3", 3], pd.Index([5], name=3)),
+        (["a"], pd.Index([5], name=0)),
+        (["a"], pd.Index([5], name=1.5)),
+        (["a", (2, "x")], pd.MultiIndex.from_tuples([(5, 6)], names=[0, True])),
+        (pd.Index(["a", 0], name=5), pd.RangeIndex(1)),
+        (["a"], pd.RangeIndex(1, name=("group", 1))),
+        (
+            ["a"],
+            pd.MultiIndex.from_tuples([(5, 6)], names=["__ditto_index_1__", 0]),
+        ),
+    ],
+)
+def test_parquet_preserves_mixed_labels_and_numeric_index_names(
+    columns: list | pd.Index, index: pd.Index
+) -> None:
+    expected = pd.DataFrame([range(len(columns))], columns=columns, index=index)
+    frame = expected.copy()
+    actual = _round_trip("pandas.parquet", frame)
     pd.testing.assert_frame_equal(actual, expected)
+    pd.testing.assert_frame_equal(frame, expected)
+    for got, want in (
+        (actual.columns, expected.columns),
+        (actual.index.names, expected.index.names),
+    ):
+        assert list(got) == list(want)
+        assert [type(n) for n in got] == [type(n) for n in want]
+
+
+@pytest.mark.parametrize(
+    "columns", [["a", None], [1, 2], [1.5, 2.5], ["a", "b"], ["a", np.nan]]
+)
+def test_parquet_keeps_unaffected_snapshot_bytes(columns: list) -> None:
+    frame = pd.DataFrame([[1, 2]], columns=columns, index=pd.RangeIndex(1, name=0))
+    raw = recorders.get("pandas.parquet").dumps(frame)
+    assert raw == frame.to_parquet()
+    assert b"ditto" not in (pq.read_schema(io.BytesIO(raw)).metadata or {})
+
+
+def test_parquet_preserves_multiindex_columns() -> None:
+    """MultiIndex columns use pandas' own metadata without a ditto marker."""
+    columns = pd.MultiIndex.from_tuples(
+        [("group", "a"), ("group", "b")], names=["group", "metric"]
+    )
+    frame = pd.DataFrame([[1, 2]], columns=columns)
+    recorder = recorders.get("pandas.parquet")
+    raw = recorder.dumps(frame)
+
+    assert raw == frame.to_parquet()
+    pd.testing.assert_frame_equal(recorder.loads(raw), frame)
+
+
+def test_parquet_defers_to_pandas_for_an_axis_with_an_unsupported_label() -> None:
+    """One unsupported label prevents restoring all labels on that axis."""
+    frame = pd.DataFrame([[1, 2, 3]], columns=["a", 0, pd.Timestamp("2020-01-01")])
+    recorder = recorders.get("pandas.parquet")
+    raw = recorder.dumps(frame)
+    native = frame.to_parquet()
+
+    assert raw == native
+    pd.testing.assert_frame_equal(
+        recorder.loads(raw), pd.read_parquet(io.BytesIO(native))
+    )
 
 
 @pytest.mark.parametrize(

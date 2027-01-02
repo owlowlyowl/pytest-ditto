@@ -16,8 +16,7 @@ It needs pandas 2.2 or later and pyarrow 16.1.0 or later.
 
 !!! tip "Use `@ditto.pandas.parquet` unless you need a snapshot you can read as text"
     It's the only format that keeps dtypes and values exactly, for data Arrow
-    can represent, though it turns some non-string column and index names into
-    strings. JSON and CSV
+    can represent. JSON and CSV
     are readable, but they change some data on the way through; see
     [Format notes](#format-notes).
 
@@ -92,14 +91,17 @@ make an old snapshot warn or fail to load; record it again if that happens.
 | json | a top-level `"ditto"` key beside `schema` and `data` |
 | csv | a first line: `# ditto: {…}` (Series only) |
 
-A DataFrame without an index `freq` has no marker, so its file is exactly what
+A DataFrame needing no extra metadata has no marker, so its file is exactly what
 pandas writes. Another tool reading a file with a marker ignores it in parquet,
 but needs to know about it in JSON and CSV. A Series also reads back as a
 one-column frame without it. For CSV, skip the marker with
 `pd.read_csv(..., skiprows=1)`.
 
-A marker from a newer version of the plugin fails to load with `ValueError`
-rather than loading the wrong thing.
+Markers storing Parquet column labels or row index names use version 2; all
+other markers still use version 1. The current plugin reads both versions, and
+raises `ValueError` for an unknown version. An older plugin that only
+understands version 1 raises `ValueError` on version 2 rather than silently
+loading the wrong labels.
 
 The Series name must be `None`, a `str`, `int`, `float` or `bool`, or a
 non-nested tuple of those. A numpy scalar name, as `df.iloc[i]` gives, is
@@ -117,26 +119,21 @@ follows the same index and dtype rules as a DataFrame in each format.
 
 | Format | Index | Values and dtypes |
 |--------|-------|-------------------|
-| parquet | preserved, except a non-string name | preserved |
+| parquet | preserved, including supported names | preserved |
 | json | preserved, except as listed below | changed in several cases, listed below |
 | csv | single-level only; values re-parsed | re-parsed from text |
 
 **Parquet** keeps every value and dtype Arrow can represent. It can't write a
 complex column or an object column of mixed types, which raise when recorded,
-and it loads a cell holding a tuple back as a NumPy array. It also changes two
-kinds of name, as pandas' own `to_parquet` does (it warns that they won't
-round-trip):
+and it loads a cell holding a tuple back as a NumPy array. The marker restores
+mixed single-level column labels and row index names of supported Series name
+types. Other labels retain pandas' behaviour: some, such as `Timestamp` column
+labels, still become strings. If even one column label or index name on an axis
+is unsupported, the marker does not restore any labels or names on that axis.
+Rename the columns or index names to strings before recording if pandas would
+otherwise change them. Re-record old snapshots whose labels were lost; the
+original labels cannot be inferred.
 
-- Column names of mixed types come back as strings: `["a", 0, 1.5]` is read back
-  as `["a", "0", "1.5"]`. Column names that are all `int`, all `float` or all
-  `bool` keep their type.
-- An index name that isn't a string comes back as one: an index named `0` is
-  read back named `"0"`.
-
-`pd.testing.assert_frame_equal` then fails on the first run with
-`DataFrame.columns are different` or `DataFrame.index are different`. Rename the
-columns or the index to strings before recording. A Series name isn't affected.
-See [#228](https://github.com/owlowlyowl/pytest-ditto/issues/228).
 
 **JSON** (`to_json(orient="table")`) suits simple frames: `int64`, `bool`,
 strings, categoricals, and floats where approximate values are fine. It changes

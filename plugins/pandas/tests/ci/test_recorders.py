@@ -1,6 +1,7 @@
 """The pandas recorders, as registered through the 2.0 plugin contract."""
 
 import io
+import json
 from pathlib import Path
 
 import numpy as np
@@ -453,27 +454,105 @@ def test_csv_header_that_starts_like_a_marker_is_read_as_data(index_name: str) -
     pd.testing.assert_frame_equal(actual, df)
 
 
+@pytest.mark.parametrize(
+    ("data", "version", "keys"),
+    [
+        pytest.param(_sample_dataframe(), None, set(), id="no-marker"),
+        pytest.param(_sample_series(), 1, {"series"}, id="series"),
+        pytest.param(
+            pd.DataFrame({"a": [1, 2]}, index=pd.date_range("2020-01-01", periods=2)),
+            1,
+            {"index_freq"},
+            id="index-freq",
+        ),
+        pytest.param(
+            pd.DataFrame([[1, 2]], columns=["a", 0]),
+            2,
+            {"column_names"},
+            id="column-names",
+        ),
+        pytest.param(
+            pd.DataFrame({"a": [1]}, index=pd.Index([5], name=7)),
+            2,
+            {"index_names"},
+            id="index-names",
+        ),
+        pytest.param(
+            pd.DataFrame([[1, 2]], columns=["a", 0], index=pd.Index([5], name=7)),
+            2,
+            {"column_names", "index_names"},
+            id="both-axes",
+        ),
+        pytest.param(
+            _sample_series(index=pd.Index(["a", "b"], name=7)),
+            2,
+            {"series", "index_names"},
+            id="series-with-index-name",
+        ),
+    ],
+)
+def test_parquet_writes_marker_version_for_its_metadata(
+    data: pd.DataFrame | pd.Series, version: int | None, keys: set[str]
+) -> None:
+    """Only axis names require marker version 2."""
+    raw = recorders.get("pandas.parquet").dumps(data)
+    marker = (pq.read_schema(io.BytesIO(raw)).metadata or {}).get(b"ditto")
+
+    if version is None:
+        assert marker is None
+    else:
+        assert marker is not None
+        metadata = json.loads(marker)
+        assert metadata.pop("version") == version
+        assert metadata.keys() == keys
+
+
+@pytest.mark.parametrize("name", ["pandas.json", "pandas.csv"])
+def test_text_markers_keep_version_one(name: str) -> None:
+    """Series markers in JSON and CSV don't require a version bump."""
+    assert b'"version":1' in recorders.get(name).dumps(_sample_series())
+
+
+def _parquet_with_marker_version(raw: bytes, version: int) -> bytes:
+    table = pq.read_table(io.BytesIO(raw))
+    meta = dict(table.schema.metadata or {})
+    marker = json.loads(meta[b"ditto"])
+    marker["version"] = version
+    meta[b"ditto"] = json.dumps(marker, separators=(",", ":")).encode("utf-8")
+    buffer = io.BytesIO()
+    pq.write_table(table.replace_schema_metadata(meta), buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_parquet_loads_both_versions_of_an_axis_names_marker(version: int) -> None:
+    """Both versions load, including the original v1 axis-name marker."""
+    df = pd.DataFrame([[1, 2]], columns=["a", 0], index=pd.Index([5], name=7))
+    recorder = recorders.get("pandas.parquet")
+    raw = _parquet_with_marker_version(recorder.dumps(df), version)
+
+    actual = recorder.loads(raw)
+
+    pd.testing.assert_frame_equal(actual, df)
+
+
 @pytest.mark.parametrize("name", ["pandas.json", "pandas.csv"])
 def test_rejects_a_marker_with_an_unknown_version(name: str) -> None:
     """A marker from a newer plugin fails to load rather than loading wrongly."""
     recorder = recorders.get(name)
-    raw = recorder.dumps(_sample_series()).replace(b'"version":1', b'"version":2')
+    raw = recorder.dumps(_sample_series()).replace(b'"version":1', b'"version":3')
 
-    with pytest.raises(ValueError, match="ditto marker has version 2"):
+    with pytest.raises(ValueError, match="ditto marker has version 3"):
         recorder.loads(raw)
 
 
 def test_parquet_rejects_a_marker_with_an_unknown_version() -> None:
     """The version check covers the marker in parquet schema metadata too."""
-    raw = recorders.get("pandas.parquet").dumps(_sample_series())
-    table = pq.read_table(io.BytesIO(raw))
-    meta = dict(table.schema.metadata)
-    meta[b"ditto"] = meta[b"ditto"].replace(b'"version":1', b'"version":2')
-    buffer = io.BytesIO()
-    pq.write_table(table.replace_schema_metadata(meta), buffer)
+    recorder = recorders.get("pandas.parquet")
+    raw = _parquet_with_marker_version(recorder.dumps(_sample_series()), 3)
 
-    with pytest.raises(ValueError, match="ditto marker has version 2"):
-        recorders.get("pandas.parquet").loads(buffer.getvalue())
+    with pytest.raises(ValueError, match="ditto marker has version 3"):
+        recorder.loads(raw)
 
 
 # ── Committed snapshots ───────────────────────────────────────────────────────
