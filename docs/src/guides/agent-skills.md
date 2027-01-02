@@ -18,11 +18,15 @@ From your project's Git repository, run the
 [`gh skill install`](https://cli.github.com/manual/gh_skill_install) command
 for your harness.
 
-```bash
-# Codex
-gh skill install owlowlyowl/pytest-ditto pytest-ditto --agent codex --pin main
+**Codex**
 
-# Pi
+```bash
+gh skill install owlowlyowl/pytest-ditto pytest-ditto --agent codex --pin main
+```
+
+**Pi**
+
+```bash
 gh skill install owlowlyowl/pytest-ditto pytest-ditto --agent pi --pin main
 ```
 
