@@ -97,8 +97,11 @@ but needs to know about it in JSON and CSV. A Series also reads back as a
 one-column frame without it. For CSV, skip the marker with
 `pd.read_csv(..., skiprows=1)`.
 
-A marker from a newer version of the plugin fails to load with `ValueError`
-rather than loading the wrong thing.
+Markers storing Parquet column labels or row index names use version 2; all
+other markers still use version 1. The current plugin reads both versions, and
+raises `ValueError` for an unknown version. An older plugin that only
+understands version 1 raises `ValueError` on version 2 rather than silently
+loading the wrong labels.
 
 The Series name must be `None`, a `str`, `int`, `float` or `bool`, or a
 non-nested tuple of those. A numpy scalar name, as `df.iloc[i]` gives, is
@@ -124,8 +127,12 @@ follows the same index and dtype rules as a DataFrame in each format.
 complex column or an object column of mixed types, which raise when recorded,
 and it loads a cell holding a tuple back as a NumPy array. The marker restores
 mixed single-level column labels and row index names of supported Series name
-types. Other labels retain pandas' behavior. Re-record old snapshots whose
-labels were lost; the original labels cannot be inferred.
+types. Other labels retain pandas' behaviour: some, such as `Timestamp` column
+labels, still become strings. If even one column label or index name on an axis
+is unsupported, the marker does not restore any labels or names on that axis.
+Rename the columns or index names to strings before recording if pandas would
+otherwise change them. Re-record old snapshots whose labels were lost; the
+original labels cannot be inferred.
 
 
 **JSON** (`to_json(orient="table")`) suits simple frames: `int64`, `bool`,

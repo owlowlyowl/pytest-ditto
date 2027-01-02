@@ -34,6 +34,7 @@ class _Marker(TypedDict):
 
 _MARKER_KEY = "ditto"
 _MARKER_VERSION = 1
+_MARKER_VERSION_WITH_NAMES = 2
 _SERIES_COLUMN = "values"
 _CSV_MARKER_PREFIX = "# ditto: "
 _NAME_ATOMS = (str, int, float, bool)
@@ -165,6 +166,8 @@ def _split(
         marker["index_freq"] = freq
     if keep_names:
         frame = _parquet_names(frame, marker)
+        if "column_names" in marker or "index_names" in marker:
+            marker["version"] = _MARKER_VERSION_WITH_NAMES
     if marker.keys() == {"version"}:
         return frame, None
     return frame, _json.dumps(marker, separators=(",", ":"))
@@ -175,10 +178,11 @@ def _join(
 ) -> Frame:
     if marker is None:
         return frame
-    if marker["version"] != _MARKER_VERSION:
+    if marker["version"] not in (_MARKER_VERSION, _MARKER_VERSION_WITH_NAMES):
         raise ValueError(
             f"the ditto marker has version {marker['version']!r}; this "
-            f"pytest-ditto-pandas reads version {_MARKER_VERSION}"
+            f"pytest-ditto-pandas reads versions {_MARKER_VERSION} and "
+            f"{_MARKER_VERSION_WITH_NAMES}"
         )
     if keep_names:
         if (columns := marker.get("column_names")) is not None:
